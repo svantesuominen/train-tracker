@@ -18,14 +18,14 @@ Remaining:        321.8 km   (total ~547 km)
 Arrives Kajaani: 14:24   in 3 h 48 min
 Delay:           +2 min (last report Mäntyharju)
 
-                         o[__]=[__]=[__]>
+                    ████═████═██VR█▶
 PSL =====o=====o=====o====|------|-----|-------|------|--------- KAJ
     41.2 %
 
 Next stop:       Mikkeli 10:54  (in 18 min)
 ```
 
-`o` marks stops already passed, `|` stops ahead. In a terminal the travelled track is
+The train is drawn in VR green with the logo on the locomotive. `o` marks stops already passed, `|` stops ahead. In a terminal the travelled track is
 green and the track ahead brown, and speeds above 120 km/h are shown in green. Set
 `NO_COLOR=1` to turn colours off.
 
