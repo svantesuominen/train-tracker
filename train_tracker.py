@@ -10,10 +10,14 @@ if that one is still on the move (overnight trains). Quit with Ctrl+C.
 """
 import gzip
 import json
+import shutil
+import ssl
+import subprocess
 import math
 import os
 import sys
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -44,16 +48,46 @@ TRAIN_CAFE = "\033[1;38;5;130;48;5;255m" if USE_COLOR else ""  # brown on white
 
 
 # --- HTTP and helpers ------------------------------------------------------
-def get(path):
+_USE_CURL = False   # switched on if Python's own HTTPS fails (e.g. missing certificates)
+
+
+def _get_urllib(url):
     req = urllib.request.Request(
-        BASE + path,
-        headers={"Digitraffic-User": USER_AGENT, "Accept-Encoding": "gzip"},
+        url, headers={"Digitraffic-User": USER_AGENT, "Accept-Encoding": "gzip"}
     )
-    with urllib.request.urlopen(req, timeout=10) as r:
+    with urllib.request.urlopen(req, timeout=15) as r:
         data = r.read()
         if r.headers.get("Content-Encoding") == "gzip":
             data = gzip.decompress(data)
-    return json.loads(data)
+    return data
+
+
+def _get_curl(url):
+    out = subprocess.run(
+        ["curl", "-sSf", "--compressed", "--max-time", "15",
+         "-H", f"Digitraffic-User: {USER_AGENT}", url],
+        capture_output=True, check=False,
+    )
+    if out.returncode != 0:
+        raise RuntimeError(f"curl failed: {out.stderr.decode(errors='replace').strip()}")
+    return out.stdout
+
+
+def get(path):
+    """GET a Digitraffic path as JSON. Falls back to the system curl when Python's
+    HTTPS stack fails, which is common with python.org builds on macOS."""
+    global _USE_CURL
+    url = BASE + path
+    if not _USE_CURL:
+        try:
+            return json.loads(_get_urllib(url))
+        except urllib.error.HTTPError:
+            raise
+        except (urllib.error.URLError, ssl.SSLError, OSError):
+            if not shutil.which("curl"):
+                raise
+            _USE_CURL = True
+    return json.loads(_get_curl(url))
 
 
 def haversine(a, b):
@@ -84,10 +118,14 @@ def best_time(row):
 
 
 # --- Stations and route geometry -------------------------------------------
-STATIONS = {
-    s["stationShortCode"]: (s["latitude"], s["longitude"], s["stationName"])
-    for s in get("/metadata/stations")
-}
+STATIONS = {}
+
+
+def load_stations():
+    STATIONS.update({
+        s["stationShortCode"]: (s["latitude"], s["longitude"], s["stationName"])
+        for s in get("/metadata/stations")
+    })
 
 
 def load_cause_names():
@@ -108,7 +146,7 @@ def load_cause_names():
     return names
 
 
-CAUSE_NAMES = load_cause_names()
+CAUSE_NAMES = {}
 
 
 def delay_causes(rows, upto):
@@ -253,7 +291,7 @@ def resolve_station(text, route):
 
 
 def setup():
-    args = sys.argv[1:]
+    args = [a for a in sys.argv[1:] if a != "--debug"]
     while True:
         raw = args[0] if args else input("Train number (e.g. 63): ")
         number = "".join(ch for ch in raw if ch.isdigit())
@@ -399,8 +437,23 @@ def main():
         time.sleep(max(0.5, INTERVAL - (time.time() - loop_start)))
 
 
+def startup():
+    print("Loading stations from Digitraffic...", flush=True)
+    load_stations()
+    CAUSE_NAMES.update(load_cause_names())
+
+
 if __name__ == "__main__":
     try:
+        startup()
         main()
     except KeyboardInterrupt:
         print()
+    except Exception as e:
+        print(f"\nError: {e}\n")
+        print("Check your internet connection. If the error mentions certificates, run\n"
+              "  /Applications/Python*/Install\\ Certificates.command\n"
+              "or start the tracker with macOS's own Python: /usr/bin/python3 train_tracker.py")
+        if "--debug" in sys.argv or os.environ.get("DEBUG"):
+            raise
+        sys.exit(1)
