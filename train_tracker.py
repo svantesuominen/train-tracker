@@ -281,15 +281,14 @@ def main():
             if delay is not None:
                 out.append(f"Delay:           {delay:+d} min (last report "
                            f"{STATIONS[rows[last_i]['stationShortCode']][2]})")
-            if next_stop:
-                nt = best_time(next_stop)
-                out.append(f"Next stop:       {STATIONS[next_stop['stationShortCode']][2]} {clock(nt)}"
-                           f"  (in {duration((nt - now).total_seconds())})")
             out.append("")
             out.append(progress_bar(done / total if total else 0, stop_fracs, origin, dest))
             out.append(f"{'':{len(origin) + 1}}{done / total * 100 if total else 0:.1f} %")
-            out.append("")
-            out.append("Distances follow straight lines between stations, a few % short of real track km. Ctrl+C quits.")
+            if next_stop:
+                nt = best_time(next_stop)
+                out.append("")
+                out.append(f"Next stop:       {STATIONS[next_stop['stationShortCode']][2]} {clock(nt)}"
+                           f"  (in {duration((nt - now).total_seconds())})")
         except Exception as e:  # network hiccups etc.: keep going
             out = [f"Error: {e}  (retrying in {INTERVAL} s)"]
 
