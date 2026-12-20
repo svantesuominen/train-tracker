@@ -24,13 +24,8 @@ USER_AGENT = "train-tracker/1.0"
 INTERVAL = 5        # seconds between location updates
 TT_REFRESH = 30     # seconds between timetable / estimate refreshes
 WIDTH = 60          # progress bar width
-# Train drawn as cells (char, style): two full-block carriages and a locomotive
-# with "VR" painted on its side. Styles: "car" = train colour, "logo" = white on train colour.
-TRAIN_CELLS = (
-    [(c, "car") for c in "████"] + [("═", None)]
-    + [(c, "car") for c in "████"] + [("═", None)]
-    + [(c, "car") for c in "██"] + [(c, "logo") for c in "VR"] + [(c, "car") for c in "█▶"]
-)
+# Train drawn as cells (char, style): "car" = train colour, None = plain (couplers).
+TRAIN_CELLS = [(c, None if c == "-" else "car") for c in "[_VR_]-[_VR_]-[_VR_]>"]
 FAST_KMH = 120      # speeds above this are shown in green
 
 # ANSI colours, switched off when output is not a terminal or NO_COLOR is set
@@ -39,7 +34,6 @@ GREEN = "\033[32m" if USE_COLOR else ""
 BROWN = "\033[38;5;130m" if USE_COLOR else ""
 RESET = "\033[0m" if USE_COLOR else ""
 TRAIN_FG = "\033[38;5;34m" if USE_COLOR else ""            # VR green
-TRAIN_LOGO = "\033[1;97;48;5;34m" if USE_COLOR else ""     # bold white on VR green
 
 
 # --- HTTP and helpers ------------------------------------------------------
@@ -137,7 +131,6 @@ def progress_bar(frac, stop_fracs, origin, dest):
     pad = " " * (len(origin) + 1 + pos + 1 - len(cells))
     art = "".join(
         f"{TRAIN_FG}{ch}{RESET}" if style == "car"
-        else f"{TRAIN_LOGO}{ch}{RESET}" if style == "logo"
         else ch
         for ch, style in cells
     )
