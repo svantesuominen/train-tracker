@@ -17,6 +17,7 @@ Travelled:        225.3 km from Pasila
 Remaining:        321.8 km   (total ~547 km)
 Arrives Kajaani: 14:24   in 3 h 48 min
 Delay:           +2 min (last report Mäntyharju)
+
                          o[__]=[__]=[__]>
 PSL =====o=====o=====o====|------|-----|-------|------|--------- KAJ
     41.2 %
