@@ -29,7 +29,7 @@ INTERVAL = 5        # seconds between location updates
 TT_REFRESH = 30     # seconds between timetable / estimate refreshes
 WIDTH = 60          # progress bar width
 # Train units are drawn as 6-character blocks, rear on the left and the front
-# (composition location 1) on the right, followed by the nose ">".
+# (composition location 1) on the right, followed by a white " -->" arrow.
 WAGON_ART = "[_VR_]"
 CATERING_ART = "[CAFE]"
 DEFAULT_UNITS = [("wagon", None)] * 3   # used when no composition data is available
@@ -44,6 +44,7 @@ RESET = "\033[0m" if USE_COLOR else ""
 TRAIN_FG = "\033[38;5;70;48;5;255m" if USE_COLOR else ""
 TRAIN_LOGO = "\033[1;38;5;70;48;5;255m" if USE_COLOR else ""
 TRAIN_LOCO = "\033[1;97;48;5;70m" if USE_COLOR else ""      # white on VR green
+NOSE_FG = "\033[97m" if USE_COLOR else ""                  # white arrow, no background
 TRAIN_CAFE = "\033[1;38;5;130;48;5;255m" if USE_COLOR else ""  # brown on white
 
 
@@ -239,7 +240,8 @@ def train_cells(units):
             cells += [(c, TRAIN_CAFE if c.isalpha() else TRAIN_FG) for c in CATERING_ART]
         else:
             cells += [(c, TRAIN_LOGO if c in "VR" else TRAIN_FG) for c in WAGON_ART]
-    cells.append((">", TRAIN_FG))
+    cells.append((" ", ""))
+    cells += [(c, NOSE_FG) for c in "-->"]
     return cells
 
 
