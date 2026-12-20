@@ -1,1 +1,73 @@
 # train-tracker
+
+Live terminal tracker for Finnish passenger trains. Every 5 seconds it shows:
+
+- speed and GPS coordinates
+- distance travelled from your origin station and distance remaining
+- arrival time at your destination and time remaining
+- current delay and the next stop
+- an ASCII progress bar of the journey
+
+```
+IC 63   Pasila -> Kajaani   updated 10:36:06
+
+Speed:           100 km/h
+Coordinates:     61.46492, 26.90343  (GPS 4 s old)
+Travelled:        225.3 km from Pasila
+Remaining:        321.8 km   (total ~547 km)
+Arrives Kajaani: 14:24   in 3 h 48 min
+Delay:           +2 min (last report Mäntyharju)
+Next stop:       Mikkeli 10:54  (in 18 min)
+
+                         o[__]=[__]=[__]>
+PSL =====o=====o=====o====|------|-----|-------|------|--------- KAJ
+    41.2 %
+```
+
+`o` marks stops already passed, `|` stops ahead.
+
+## Requirements
+
+Python 3.9 or newer, standard library only. On macOS the built-in `python3` works
+(it may ask to install the Command Line Tools the first time).
+
+## Usage
+
+```bash
+python3 train_tracker.py
+```
+
+It asks for:
+
+1. **Train number**: just the number, e.g. `63`. Letters such as `IC` are ignored.
+2. **From** and **To**: it lists the train's stops with their codes and times. Type a
+   station code (`PSL`, `KAJ`) or the start of the name (`pasila`, `kaj`). Case doesn't
+   matter. Press Enter to use the first and last stop.
+
+You can skip the questions with arguments:
+
+```bash
+python3 train_tracker.py 63 PSL KAJ
+```
+
+The tracker always follows the train that is running now: today's departure, or
+yesterday's if it is still on the move (overnight trains). Quit with `Ctrl+C`.
+
+## How it works
+
+Data comes from the open [Fintraffic Digitraffic](https://www.digitraffic.fi/rautatieliikenne/)
+rail API, no API key needed:
+
+| Endpoint | Used for | Refresh |
+|---|---|---|
+| `GET /api/v1/metadata/stations` | station codes, names, coordinates | once |
+| `GET /api/v1/trains/{date}/{number}` | timetable, actual times, live estimates, delay | 30 s |
+| `GET /api/v1/train-locations/latest/{number}` | GPS position and speed | 5 s |
+
+Distances are computed from a polyline through every station on the train's timetable
+(including the ones it passes without stopping), and the GPS position is projected onto
+that line. This runs a few percent short of the official track kilometres.
+
+## Data
+
+Train data © Fintraffic, licensed under CC BY 4.0.

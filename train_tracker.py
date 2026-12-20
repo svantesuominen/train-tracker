@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+"""Live terminal tracker for Finnish passenger trains (Fintraffic Digitraffic open data).
+
+Usage:
+    python3 train_tracker.py                 # asks for train number, origin and destination
+    python3 train_tracker.py 63 PSL KAJ      # arguments skip the questions
+
+Always tracks the train that is running now: today's departure, or yesterday's
+if that one is still on the move (overnight trains). Quit with Ctrl+C.
+"""
+import gzip
+import json
+import math
+import sys
+import time
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+TZ = ZoneInfo("Europe/Helsinki")
+BASE = "https://rata.digitraffic.fi/api/v1"
+USER_AGENT = "train-tracker/1.0"
+INTERVAL = 5        # seconds between location updates
+TT_REFRESH = 30     # seconds between timetable / estimate refreshes
+WIDTH = 60          # progress bar width
+TRAIN_ART = "o[__]=[__]=[__]>"
+
+
+# --- HTTP and helpers ------------------------------------------------------
+def get(path):
+    req = urllib.request.Request(
+        BASE + path,
+        headers={"Digitraffic-User": USER_AGENT, "Accept-Encoding": "gzip"},
+    )
+    with urllib.request.urlopen(req, timeout=10) as r:
+        data = r.read()
+        if r.headers.get("Content-Encoding") == "gzip":
+            data = gzip.decompress(data)
+    return json.loads(data)
+
+
+def haversine(a, b):
+    lat1, lon1, lat2, lon2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = (math.sin((lat2 - lat1) / 2) ** 2
+         + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2)
+    return 2 * 6371.0 * math.asin(math.sqrt(h))
+
+
+def parse_ts(s):
+    return datetime.fromisoformat(s.replace("Z", "+00:00")) if s else None
+
+
+def clock(dt):
+    return dt.astimezone(TZ).strftime("%H:%M") if dt else "?"
+
+
+def duration(seconds):
+    if seconds is None:
+        return "?"
+    seconds = max(0, int(seconds))
+    h, m = divmod(seconds // 60, 60)
+    return f"{h} h {m:02d} min" if h else f"{m} min"
+
+
+def best_time(row):
+    return parse_ts(row.get("actualTime") or row.get("liveEstimateTime") or row.get("scheduledTime"))
+
+
+# --- Stations and route geometry -------------------------------------------
+STATIONS = {
+    s["stationShortCode"]: (s["latitude"], s["longitude"], s["stationName"])
+    for s in get("/metadata/stations")
+}
+
+
+def build_route(rows):
+    """Route = every station in the timetable in order, including the ones the
+    train passes without stopping, so the polyline follows the track closely."""
+    route, row_idx = [], []
+    for r in rows:
+        code = r["stationShortCode"]
+        if code in STATIONS and (not route or route[-1] != code):
+            route.append(code)
+        row_idx.append(len(route) - 1)
+    pts = [STATIONS[c][:2] for c in route]
+    cum = [0.0]
+    for a, b in zip(pts, pts[1:]):
+        cum.append(cum[-1] + haversine(a, b))
+    return route, row_idx, pts, cum
+
+
+def project(p, pts, cum, start, window=40):
+    """Project a GPS point onto the route polyline. Returns (offset_km, km_from_route_start)."""
+    lat0 = math.radians(p[0])
+
+    def xy(q):
+        return (math.radians(q[1]) * math.cos(lat0) * 6371.0, math.radians(q[0]) * 6371.0)
+
+    P = xy(p)
+    best = None
+    for i in range(max(0, start), min(len(pts) - 1, start + window)):
+        A, B = xy(pts[i]), xy(pts[i + 1])
+        dx, dy = B[0] - A[0], B[1] - A[1]
+        L2 = dx * dx + dy * dy
+        t = 0.0 if L2 == 0 else max(0.0, min(1.0, ((P[0] - A[0]) * dx + (P[1] - A[1]) * dy) / L2))
+        d = math.hypot(P[0] - (A[0] + t * dx), P[1] - (A[1] + t * dy))
+        if best is None or d < best[0]:
+            best = (d, cum[i] + t * (cum[i + 1] - cum[i]))
+    return best
+
+
+def progress_bar(frac, stop_fracs, origin, dest):
+    frac = max(0.0, min(1.0, frac))
+    pos = round(frac * (WIDTH - 1))
+    track = ["=" if i < pos else "-" for i in range(WIDTH)]
+    for f in stop_fracs:
+        j = round(f * (WIDTH - 1))
+        if 0 <= j < WIDTH:
+            track[j] = "o" if j < pos else "|"
+    art = TRAIN_ART[-(pos + 1):] if pos + 1 < len(TRAIN_ART) else TRAIN_ART
+    pad = " " * (len(origin) + 1 + pos + 1 - len(art))
+    return f"{pad}{art}\n{origin} {''.join(track)} {dest}"
+
+
+# --- Setup -----------------------------------------------------------------
+def find_current_train(number):
+    """Today's departure, or yesterday's if it is still running (overnight trains)."""
+    today = datetime.now(TZ).date()
+    found = []
+    for d in (today, today - timedelta(days=1)):
+        try:
+            data = get(f"/trains/{d.isoformat()}/{number}")
+        except Exception:
+            data = None
+        if data:
+            found.append(data[0])
+    running = [t for t in found if t.get("runningCurrently")]
+    if running:
+        return running[0]
+    return found[0] if found else None
+
+
+def resolve_station(text, route):
+    """Accepts a station code (KAJ) or the start of a station name (Kajaani, kaj, pasila)."""
+    t = text.strip().lower()
+    for c in route:
+        if c.lower() == t:
+            return c
+    hits = [c for c in route if STATIONS[c][2].lower().replace(" asema", "").startswith(t)]
+    return hits[0] if hits else None
+
+
+def setup():
+    args = sys.argv[1:]
+    while True:
+        raw = args[0] if args else input("Train number (e.g. 63): ")
+        number = "".join(ch for ch in raw if ch.isdigit())
+        train = find_current_train(number) if number else None
+        if train:
+            break
+        print(f"No train {raw.strip()} found for today or a still-running one from yesterday. Try again.\n")
+        args = []
+
+    rows = train["timeTableRows"]
+    route, _, _, _ = build_route(rows)
+    stops = []
+    for r in rows:
+        c = r["stationShortCode"]
+        if r.get("commercialStop") and c in STATIONS and c not in stops:
+            stops.append(c)
+
+    print(f"\n{train['trainType']} {number} ({train['departureDate']}) stops at:")
+    for c in stops:
+        r = next(x for x in rows if x["stationShortCode"] == c)
+        print(f"  {c:<5} {STATIONS[c][2]:<22} {clock(best_time(r))}")
+    print("Type a station code (PSL) or name (Pasila). Enter = default.\n")
+
+    def pick(prompt, default, given):
+        while True:
+            val = given if given else (input(f"{prompt} [{default}]: ").strip() or default)
+            code = resolve_station(val, route)
+            if code:
+                return code
+            print(f"  '{val}' is not on this train's route.")
+            given = None
+
+    origin = pick("From", stops[0], args[1] if len(args) > 1 else None)
+    dest = pick("To", stops[-1], args[2] if len(args) > 2 else None)
+    if route.index(origin) >= route.index(dest):
+        print("Origin must come before destination, swapping them.")
+        origin, dest = dest, origin
+    return number, train["departureDate"], origin, dest
+
+
+# --- Main loop -------------------------------------------------------------
+def main():
+    number, date, origin, dest = setup()
+    rows, last_tt, train = None, 0.0, None
+
+    while True:
+        loop_start = time.time()
+        out = []
+        try:
+            if rows is None or loop_start - last_tt > TT_REFRESH:
+                data = get(f"/trains/{date}/{number}")
+                if not data:
+                    raise RuntimeError(f"Train {number} not found for {date}")
+                train = data[0]
+                rows = train["timeTableRows"]
+                route, row_idx, pts, cum = build_route(rows)
+                i_from, i_to = route.index(origin), route.index(dest)
+                total = cum[i_to] - cum[i_from]
+                last_tt = loop_start
+
+            locs = get(f"/train-locations/latest/{number}")
+            loc = next((l for l in locs if l.get("departureDate") == date), None)
+            now = datetime.now(timezone.utc)
+
+            last_i = max((i for i, r in enumerate(rows) if r.get("actualTime")), default=None)
+            start_idx = row_idx[last_i] - 1 if last_i is not None else i_from
+
+            next_stop = next(
+                (r for i, r in enumerate(rows)
+                 if (last_i is None or i > last_i) and r["type"] == "ARRIVAL"
+                 and r.get("commercialStop") and not r.get("actualTime")),
+                None,
+            )
+            dest_arrival = next(
+                (r for r in rows if r["stationShortCode"] == dest and r["type"] == "ARRIVAL"), None
+            )
+
+            if loc:
+                lon, lat = loc["location"]["coordinates"]
+                speed = loc.get("speed")
+                _, km_route = project((lat, lon), pts, cum, start_idx)
+                gps_age = (now - parse_ts(loc["timestamp"])).total_seconds()
+            else:
+                lat = lon = speed = gps_age = None
+                km_route = cum[row_idx[last_i]] if last_i is not None else cum[i_from]
+
+            done = max(0.0, min(total, km_route - cum[i_from]))
+            left = total - done
+            eta = best_time(dest_arrival) if dest_arrival else None
+            delay = rows[last_i].get("differenceInMinutes") if last_i is not None else None
+            stop_fracs = [
+                (cum[row_idx[i]] - cum[i_from]) / total
+                for i, r in enumerate(rows)
+                if r["type"] == "ARRIVAL" and r.get("commercialStop") and i_from < row_idx[i] < i_to
+            ]
+            dest_name = STATIONS[dest][2]
+
+            out.append(f"{train['trainType']} {number}   {STATIONS[origin][2]} -> {dest_name}"
+                       f"   updated {now.astimezone(TZ):%H:%M:%S}")
+            out.append("")
+            out.append(f"Speed:           {speed if speed is not None else '?'} km/h")
+            if lat is not None:
+                out.append(f"Coordinates:     {lat:.5f}, {lon:.5f}  (GPS {int(gps_age)} s old)")
+            else:
+                out.append("Coordinates:     no GPS data")
+            out.append(f"Travelled:       {done:6.1f} km from {STATIONS[origin][2]}")
+            out.append(f"Remaining:       {left:6.1f} km   (total ~{total:.0f} km)")
+            if eta:
+                out.append(f"Arrives {dest_name}: {clock(eta)}   in {duration((eta - now).total_seconds())}")
+            if delay is not None:
+                out.append(f"Delay:           {delay:+d} min (last report "
+                           f"{STATIONS[rows[last_i]['stationShortCode']][2]})")
+            if next_stop:
+                nt = best_time(next_stop)
+                out.append(f"Next stop:       {STATIONS[next_stop['stationShortCode']][2]} {clock(nt)}"
+                           f"  (in {duration((nt - now).total_seconds())})")
+            out.append("")
+            out.append(progress_bar(done / total if total else 0, stop_fracs, origin, dest))
+            out.append(f"{'':{len(origin) + 1}}{done / total * 100 if total else 0:.1f} %")
+            out.append("")
+            out.append("Distances follow straight lines between stations, a few % short of real track km. Ctrl+C quits.")
+        except Exception as e:  # network hiccups etc.: keep going
+            out = [f"Error: {e}  (retrying in {INTERVAL} s)"]
+
+        print("\033[2J\033[H" + "\n".join(out), flush=True)
+        time.sleep(max(0.5, INTERVAL - (time.time() - loop_start)))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        print()
