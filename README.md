@@ -11,12 +11,13 @@ Live terminal tracker for Finnish passenger trains. Every 5 seconds it shows:
 ```
 IC 63   Pasila -> Kajaani   updated 10:36:06
 
-Speed:           100 km/h
+Speed:           100 / 160 km/h
 Coordinates:     61.46492, 26.90343  (GPS 4 s old)
 Travelled:        225.3 km from Pasila
 Remaining:        321.8 km   (total ~547 km)
 Arrives Kajaani: 14:24   in 3 h 48 min
 Delay:           +2 min (last report Mäntyharju)
+Delay cause:     Kohtaus- tai ohitusjärjestelyt (Kouvola)
 
                [_VR_]-[_VR_]-[_VR_]>
 PSL =====o=====o=====o====|------|-----|-------|------|--------- KAJ
@@ -69,7 +70,8 @@ rail API, no API key needed:
 | `GET /api/v1/metadata/stations` | station codes, names, coordinates | once |
 | `GET /api/v1/trains/{date}/{number}` | timetable, actual times, live estimates, delay | 30 s |
 | `GET /api/v1/train-locations/latest/{number}` | GPS position and speed | 5 s |
-| `GET /api/v1/compositions/{date}/{number}` | locomotive, carriages, restaurant car | 30 s |
+| `GET /api/v1/compositions/{date}/{number}` | locomotive, carriages, restaurant car, max speed | 30 s |
+| `GET /api/v1/metadata/*cause-category-codes` | delay cause names (Finnish) | once |
 
 Distances are computed from a polyline through every station on the train's timetable
 (including the ones it passes without stopping), and the GPS position is projected onto

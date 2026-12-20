@@ -90,6 +90,41 @@ STATIONS = {
 }
 
 
+def load_cause_names():
+    """Delay cause codes -> Finnish description (newest validFrom wins)."""
+    names = {}
+    for path, code_key, name_key in (
+        ("/metadata/cause-category-codes", "categoryCode", "categoryName"),
+        ("/metadata/detailed-cause-category-codes", "detailedCategoryCode", "detailedCategoryName"),
+        ("/metadata/third-cause-category-codes", "thirdCategoryCode", "thirdCategoryName"),
+    ):
+        try:
+            entries = sorted(get(path), key=lambda e: e.get("validFrom", ""))
+        except Exception:
+            continue
+        for e in entries:
+            if e.get(code_key):
+                names[e[code_key]] = e.get(name_key, e[code_key])
+    return names
+
+
+CAUSE_NAMES = load_cause_names()
+
+
+def delay_causes(rows, upto):
+    """Unique delay causes reported on rows up to index `upto`, newest first."""
+    seen, result = set(), []
+    for r in reversed(rows[: upto + 1]):
+        for c in r.get("causes", []):
+            code = (c.get("thirdCategoryCode") or c.get("detailedCategoryCode")
+                    or c.get("categoryCode"))
+            if code and code not in seen:
+                seen.add(code)
+                where = STATIONS.get(r["stationShortCode"], (0, 0, r["stationShortCode"]))[2]
+                result.append(f"{CAUSE_NAMES.get(code, code)} ({where})")
+    return result
+
+
 def build_route(rows):
     """Route = every station in the timetable in order, including the ones the
     train passes without stopping, so the polyline follows the track closely."""
@@ -126,22 +161,25 @@ def project(p, pts, cum, start, window=40):
     return best
 
 
-def composition_units(composition, route, route_pos):
-    """Units of the journey section the train is on now, front (location 1) first.
-    Returns a list of (kind, label) with kind in loco / wagon / catering."""
+def current_section(composition, route, route_pos):
+    """The composition journey section the train is on now (or None)."""
     if not composition:
-        return DEFAULT_UNITS
+        return None
     sections = composition.get("journeySections", [])
-    section = None
     for sec in sections:
         b = sec["beginTimeTableRow"]["stationShortCode"]
         e = sec["endTimeTableRow"]["stationShortCode"]
         if b in route and e in route and route.index(b) <= route_pos < route.index(e):
-            section = sec
-            break
-    if section is None and sections:
-        section = sections[-1] if route_pos > 0 else sections[0]
-    if section is None:
+            return sec
+    if sections:
+        return sections[-1] if route_pos > 0 else sections[0]
+    return None
+
+
+def composition_units(section):
+    """Units of a journey section, front (location 1) first.
+    Returns a list of (kind, label) with kind in loco / wagon / catering."""
+    if not section:
         return DEFAULT_UNITS
     units = [(l["location"], "loco", l.get("locomotiveType", "LOK")) for l in section.get("locomotives", [])]
     units += [(w["location"], "catering" if w.get("catering") else "wagon", None)
@@ -320,13 +358,17 @@ def main():
             out.append(f"{train['trainType']} {number}   {STATIONS[origin][2]} -> {dest_name}"
                        f"   updated {now.astimezone(TZ):%H:%M:%S}")
             out.append("")
+            route_pos = row_idx[last_i] if last_i is not None else i_from
+            section = current_section(composition, route, route_pos)
+            max_speed = section.get("maximumSpeed") if section else None
             if speed is None:
                 speed_txt = "?"
             elif speed > FAST_KMH:
                 speed_txt = f"{GREEN}{speed}{RESET}"
             else:
                 speed_txt = str(speed)
-            out.append(f"Speed:           {speed_txt} km/h")
+            max_txt = f" / {max_speed}" if max_speed else ""
+            out.append(f"Speed:           {speed_txt}{max_txt} km/h")
             if lat is not None:
                 out.append(f"Coordinates:     {lat:.5f}, {lon:.5f}  (GPS {int(gps_age)} s old)")
             else:
@@ -338,9 +380,11 @@ def main():
             if delay is not None:
                 out.append(f"Delay:           {delay:+d} min (last report "
                            f"{STATIONS[rows[last_i]['stationShortCode']][2]})")
+                if delay > 0:
+                    for n, cause in enumerate(delay_causes(rows, last_i)[:3]):
+                        out.append(f"{'Delay cause:' if n == 0 else '':<17}{cause}")
             out.append("")
-            route_pos = row_idx[last_i] if last_i is not None else i_from
-            units = composition_units(composition, route, route_pos)
+            units = composition_units(section)
             out.append(progress_bar(done / total if total else 0, stop_fracs, origin, dest, units))
             out.append(f"{'':{len(origin) + 1}}{done / total * 100 if total else 0:.1f} %")
             if next_stop:
