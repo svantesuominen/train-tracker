@@ -24,7 +24,9 @@ PSL =====o=====o=====o====|------|-----|-------|------|--------- KAJ
     41.2 %
 ```
 
-`o` marks stops already passed, `|` stops ahead.
+`o` marks stops already passed, `|` stops ahead. In a terminal the travelled track is
+green and the track ahead brown, and speeds above 120 km/h are shown in green. Set
+`NO_COLOR=1` to turn colours off.
 
 ## Requirements
 

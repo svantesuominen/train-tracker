@@ -11,6 +11,7 @@ if that one is still on the move (overnight trains). Quit with Ctrl+C.
 import gzip
 import json
 import math
+import os
 import sys
 import time
 import urllib.request
@@ -24,6 +25,13 @@ INTERVAL = 5        # seconds between location updates
 TT_REFRESH = 30     # seconds between timetable / estimate refreshes
 WIDTH = 60          # progress bar width
 TRAIN_ART = "o[__]=[__]=[__]>"
+FAST_KMH = 120      # speeds above this are shown in green
+
+# ANSI colours, switched off when output is not a terminal or NO_COLOR is set
+USE_COLOR = sys.stdout.isatty() and "NO_COLOR" not in os.environ
+GREEN = "\033[32m" if USE_COLOR else ""
+BROWN = "\033[38;5;130m" if USE_COLOR else ""
+RESET = "\033[0m" if USE_COLOR else ""
 
 
 # --- HTTP and helpers ------------------------------------------------------
@@ -119,7 +127,10 @@ def progress_bar(frac, stop_fracs, origin, dest):
             track[j] = "o" if j < pos else "|"
     art = TRAIN_ART[-(pos + 1):] if pos + 1 < len(TRAIN_ART) else TRAIN_ART
     pad = " " * (len(origin) + 1 + pos + 1 - len(art))
-    return f"{pad}{art}\n{origin} {''.join(track)} {dest}"
+    travelled = "".join(track[:pos])
+    remaining = "".join(track[pos:])
+    return (f"{pad}{art}\n"
+            f"{origin} {GREEN}{travelled}{RESET}{BROWN}{remaining}{RESET} {dest}")
 
 
 # --- Setup -----------------------------------------------------------------
@@ -252,7 +263,13 @@ def main():
             out.append(f"{train['trainType']} {number}   {STATIONS[origin][2]} -> {dest_name}"
                        f"   updated {now.astimezone(TZ):%H:%M:%S}")
             out.append("")
-            out.append(f"Speed:           {speed if speed is not None else '?'} km/h")
+            if speed is None:
+                speed_txt = "?"
+            elif speed > FAST_KMH:
+                speed_txt = f"{GREEN}{speed}{RESET}"
+            else:
+                speed_txt = str(speed)
+            out.append(f"Speed:           {speed_txt} km/h")
             if lat is not None:
                 out.append(f"Coordinates:     {lat:.5f}, {lon:.5f}  (GPS {int(gps_age)} s old)")
             else:
