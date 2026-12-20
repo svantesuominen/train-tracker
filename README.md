@@ -25,6 +25,9 @@ PSL =====o=====o=====o====|------|-----|-------|------|--------- KAJ
 Next stop:       Mikkeli 10:54  (in 18 min)
 ```
 
+The train is drawn from its real composition (Digitraffic `/compositions`): the
+locomotive as `[=Sr2]`, the restaurant car as `[CAFE]` and other carriages as `[_VR_]`,
+front on the right. The order updates when the train reverses (e.g. at Kouvola).
 `o` marks stops already passed, `|` stops ahead. In a terminal the travelled track is
 green and the track ahead brown, and speeds above 120 km/h are shown in green. Set
 `NO_COLOR=1` to turn colours off.
@@ -66,6 +69,7 @@ rail API, no API key needed:
 | `GET /api/v1/metadata/stations` | station codes, names, coordinates | once |
 | `GET /api/v1/trains/{date}/{number}` | timetable, actual times, live estimates, delay | 30 s |
 | `GET /api/v1/train-locations/latest/{number}` | GPS position and speed | 5 s |
+| `GET /api/v1/compositions/{date}/{number}` | locomotive, carriages, restaurant car | 30 s |
 
 Distances are computed from a polyline through every station on the train's timetable
 (including the ones it passes without stopping), and the GPS position is projected onto

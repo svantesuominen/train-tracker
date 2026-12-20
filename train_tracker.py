@@ -24,12 +24,11 @@ USER_AGENT = "train-tracker/1.0"
 INTERVAL = 5        # seconds between location updates
 TT_REFRESH = 30     # seconds between timetable / estimate refreshes
 WIDTH = 60          # progress bar width
-# Train drawn as cells (char, style): "car" = white body with green details,
-# "logo" = bold green VR on white, None = plain (couplers).
-TRAIN_CELLS = [
-    (c, None if c == "-" else "logo" if c in "VR" else "car")
-    for c in "[_VR_]-[_VR_]-[_VR_]>"
-]
+# Train units are drawn as 6-character blocks, rear on the left and the front
+# (composition location 1) on the right, followed by the nose ">".
+WAGON_ART = "[_VR_]"
+CATERING_ART = "[CAFE]"
+DEFAULT_UNITS = [("wagon", None)] * 3   # used when no composition data is available
 FAST_KMH = 120      # speeds above this are shown in green
 
 # ANSI colours, switched off when output is not a terminal or NO_COLOR is set
@@ -40,6 +39,8 @@ RESET = "\033[0m" if USE_COLOR else ""
 # VR livery: white body (255), bright VR green (70 = #5faf00) for stripes and logo
 TRAIN_FG = "\033[38;5;70;48;5;255m" if USE_COLOR else ""
 TRAIN_LOGO = "\033[1;38;5;70;48;5;255m" if USE_COLOR else ""
+TRAIN_LOCO = "\033[1;97;48;5;70m" if USE_COLOR else ""      # white on VR green
+TRAIN_CAFE = "\033[1;38;5;130;48;5;255m" if USE_COLOR else ""  # brown on white
 
 
 # --- HTTP and helpers ------------------------------------------------------
@@ -125,7 +126,48 @@ def project(p, pts, cum, start, window=40):
     return best
 
 
-def progress_bar(frac, stop_fracs, origin, dest):
+def composition_units(composition, route, route_pos):
+    """Units of the journey section the train is on now, front (location 1) first.
+    Returns a list of (kind, label) with kind in loco / wagon / catering."""
+    if not composition:
+        return DEFAULT_UNITS
+    sections = composition.get("journeySections", [])
+    section = None
+    for sec in sections:
+        b = sec["beginTimeTableRow"]["stationShortCode"]
+        e = sec["endTimeTableRow"]["stationShortCode"]
+        if b in route and e in route and route.index(b) <= route_pos < route.index(e):
+            section = sec
+            break
+    if section is None and sections:
+        section = sections[-1] if route_pos > 0 else sections[0]
+    if section is None:
+        return DEFAULT_UNITS
+    units = [(l["location"], "loco", l.get("locomotiveType", "LOK")) for l in section.get("locomotives", [])]
+    units += [(w["location"], "catering" if w.get("catering") else "wagon", None)
+              for w in section.get("wagons", [])]
+    units.sort(key=lambda u: u[0])
+    return [(kind, label) for _, kind, label in units] or DEFAULT_UNITS
+
+
+def train_cells(units):
+    """Cells (char, colour) for the train, rear first, nose last."""
+    cells = []
+    for n, (kind, label) in enumerate(reversed(units)):
+        if n:
+            cells.append(("-", ""))
+        if kind == "loco":
+            text = f"[{(label or 'LOK')[:4]:=>4}]"
+            cells += [(c, TRAIN_LOCO) for c in text]
+        elif kind == "catering":
+            cells += [(c, TRAIN_CAFE if c.isalpha() else TRAIN_FG) for c in CATERING_ART]
+        else:
+            cells += [(c, TRAIN_LOGO if c in "VR" else TRAIN_FG) for c in WAGON_ART]
+    cells.append((">", TRAIN_FG))
+    return cells
+
+
+def progress_bar(frac, stop_fracs, origin, dest, units=DEFAULT_UNITS):
     frac = max(0.0, min(1.0, frac))
     pos = round(frac * (WIDTH - 1))
     track = ["=" if i < pos else "-" for i in range(WIDTH)]
@@ -133,14 +175,11 @@ def progress_bar(frac, stop_fracs, origin, dest):
         j = round(f * (WIDTH - 1))
         if 0 <= j < WIDTH:
             track[j] = "o" if j < pos else "|"
-    cells = TRAIN_CELLS[-(pos + 1):] if pos + 1 < len(TRAIN_CELLS) else TRAIN_CELLS
-    pad = " " * (len(origin) + 1 + pos + 1 - len(cells))
-    art = "".join(
-        f"{TRAIN_FG}{ch}{RESET}" if style == "car"
-        else f"{TRAIN_LOGO}{ch}{RESET}" if style == "logo"
-        else ch
-        for ch, style in cells
-    )
+    all_cells = train_cells(units)
+    lead = len(origin) + 1 + pos + 1          # columns available up to the nose
+    cells = all_cells[-lead:] if len(all_cells) > lead else all_cells
+    pad = " " * (lead - len(cells))
+    art = "".join(f"{style}{ch}{RESET}" if style else ch for ch, style in cells)
     travelled = "".join(track[:pos])
     remaining = "".join(track[pos:])
     return (f"{pad}{art}\n"
@@ -235,6 +274,10 @@ def main():
                 route, row_idx, pts, cum = build_route(rows)
                 i_from, i_to = route.index(origin), route.index(dest)
                 total = cum[i_to] - cum[i_from]
+                try:
+                    composition = get(f"/compositions/{date}/{number}")
+                except Exception:
+                    composition = None
                 last_tt = loop_start
 
             locs = get(f"/train-locations/latest/{number}")
@@ -296,7 +339,9 @@ def main():
                 out.append(f"Delay:           {delay:+d} min (last report "
                            f"{STATIONS[rows[last_i]['stationShortCode']][2]})")
             out.append("")
-            out.append(progress_bar(done / total if total else 0, stop_fracs, origin, dest))
+            route_pos = row_idx[last_i] if last_i is not None else i_from
+            units = composition_units(composition, route, route_pos)
+            out.append(progress_bar(done / total if total else 0, stop_fracs, origin, dest, units))
             out.append(f"{'':{len(origin) + 1}}{done / total * 100 if total else 0:.1f} %")
             if next_stop:
                 nt = best_time(next_stop)
